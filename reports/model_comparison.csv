@@ -1,0 +1,11 @@
+model,params,val_f1_macro,val_accuracy,val_balanced_accuracy,val_negative_recall,val_negative_precision,fit_seconds,deployable
+Majority class,{},0.4574,0.8431,0.5,0.0,0.0,0.01,False
+Complement NB,"{""alpha"": 0.1}",0.8523,0.9099,0.9095,0.9089,0.6529,0.68,False
+Complement NB,"{""alpha"": 0.3}",0.8485,0.9068,0.9096,0.9136,0.6427,0.37,False
+Complement NB,"{""alpha"": 1.0}",0.8537,0.9118,0.906,0.8977,0.6612,0.61,False
+Logistic Regression,"{""C"": 2.0}",0.893,0.9384,0.9287,0.9145,0.7486,32.24,True
+Logistic Regression,"{""C"": 8.0}",0.8987,0.9432,0.9235,0.8947,0.7769,38.59,True
+Logistic Regression,"{""C"": 32.0}",0.8978,0.9439,0.9134,0.8689,0.7931,74.21,True
+Linear SVM,"{""C"": 0.1}",0.8885,0.9351,0.9293,0.9208,0.7334,21.8,False
+Linear SVM,"{""C"": 0.3}",0.8955,0.9404,0.927,0.9075,0.7595,28.07,False
+Linear SVM,"{""C"": 1.0}",0.8976,0.9431,0.9181,0.8817,0.7828,35.54,False
