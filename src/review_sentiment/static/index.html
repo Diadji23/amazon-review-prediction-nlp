@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Review Sentiment Demo</title>
+  <style>
+    :root {
+      --bg: #f7f7f5; --surface: #ffffff; --text: #191919; --muted: #666666;
+      --border: #e3e3e0; --pos: #257de0; --neg: #ec4647; --accent: #191919;
+      --pos-soft: #e6f0fc; --neg-soft: #fdeaea;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #121212; --surface: #1c1c1c; --text: #efefef; --muted: #9c9c9c;
+        --border: #2e2e2e; --pos: #338ced; --neg: #eb6263; --accent: #efefef;
+        --pos-soft: #16283d; --neg-soft: #3a1c1c;
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; background: var(--bg); color: var(--text);
+      font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    }
+    main { max-width: 720px; margin: 0 auto; padding: 48px 16px; }
+    h1 { font-size: 1.6rem; margin: 0 0 4px; letter-spacing: -0.01em; }
+    .sub { color: var(--muted); margin: 0 0 28px; }
+    .card {
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: 12px; padding: 20px;
+    }
+    textarea {
+      width: 100%; min-height: 96px; resize: vertical; padding: 12px;
+      font: inherit; color: var(--text); background: transparent;
+      border: 1px solid var(--border); border-radius: 8px;
+    }
+    textarea:focus { outline: 2px solid var(--pos); outline-offset: 1px; }
+    .row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; align-items: center; }
+    button {
+      font: inherit; cursor: pointer; border-radius: 8px; padding: 8px 14px;
+      border: 1px solid var(--border); background: transparent; color: var(--text);
+    }
+    button.primary { background: var(--accent); color: var(--bg); border-color: var(--accent); }
+    button:disabled { opacity: .5; cursor: wait; }
+    .examples { color: var(--muted); font-size: .9rem; }
+    #result { margin-top: 20px; display: none; }
+    .verdict { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+    .label { font-size: 1.4rem; font-weight: 650; text-transform: capitalize; }
+    .bar { height: 8px; border-radius: 4px; background: var(--neg-soft); overflow: hidden; margin: 12px 0 4px; }
+    .bar > div { height: 100%; background: var(--pos); border-radius: 4px; transition: width .3s; }
+    .scale { display: flex; justify-content: space-between; font-size: .8rem; color: var(--muted); }
+    h2 { font-size: .95rem; margin: 20px 0 8px; }
+    .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+    .chip { padding: 3px 10px; border-radius: 999px; font-size: .9rem; border: 1px solid var(--border); }
+    .chip.pos { background: var(--pos-soft); }
+    .chip.neg { background: var(--neg-soft); }
+    .chip b { font-weight: 600; margin-left: 4px; font-variant-numeric: tabular-nums; }
+    .err { color: var(--neg); }
+    footer { margin-top: 28px; color: var(--muted); font-size: .9rem; }
+    a { color: var(--pos); }
+  </style>
+</head>
+<body>
+<main>
+  <h1>Review Sentiment</h1>
+  <p class="sub">TF-IDF + logistic regression trained on 360k de-duplicated Amazon food reviews.
+    Type a review in English and see which words drove the decision.</p>
+
+  <div class="card">
+    <label for="text" class="examples">Review</label>
+    <textarea id="text" maxlength="5000">The packaging was nice but the coffee tasted stale. Not worth the price.</textarea>
+    <div class="row">
+      <button class="primary" id="go">Analyze</button>
+      <span class="examples">Try:</span>
+      <button data-ex="Absolutely delicious, my kids ask for these every day. Will buy again!">Delicious</button>
+      <button data-ex="Not too sweet and not too salty, just right.">Negation</button>
+      <button data-ex="Arrived broken and smelled terrible. I want a refund.">Complaint</button>
+    </div>
+
+    <div id="result" aria-live="polite">
+      <div class="verdict">
+        <span class="label" id="label"></span>
+        <span class="examples" id="conf"></span>
+      </div>
+      <div class="bar" role="img" id="barwrap"><div id="bar"></div></div>
+      <div class="scale"><span>negative</span><span>P(positive)</span><span>positive</span></div>
+      <h2>Why? Words that weighed most</h2>
+      <div class="chips" id="chips"></div>
+    </div>
+  </div>
+
+  <footer>
+    API docs: <a href="/docs">/docs</a> · model card: <a href="/model">/model</a>
+  </footer>
+</main>
+<script>
+  const $ = (id) => document.getElementById(id);
+  async function analyze() {
+    const text = $("text").value.trim();
+    if (!text) return;
+    $("go").disabled = true;
+    try {
+      const res = await fetch("/predict", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail?.[0]?.msg || data.detail || res.statusText);
+      const pos = data.sentiment === "positive";
+      $("label").textContent = data.sentiment;
+      $("label").style.color = pos ? "var(--pos)" : "var(--neg)";
+      const pct = data.confidence > 0.999 ? ">99.9" : (data.confidence * 100).toFixed(1);
+      $("conf").textContent = `${pct}% confidence`;
+      $("bar").style.width = `${data.probability_positive * 100}%`;
+      $("barwrap").setAttribute("aria-label", `Probability positive ${(data.probability_positive * 100).toFixed(1)}%`);
+      $("chips").innerHTML = "";
+      for (const { term, weight } of data.explanation) {
+        const chip = document.createElement("span");
+        chip.className = "chip " + (weight >= 0 ? "pos" : "neg");
+        chip.textContent = term;
+        const w = document.createElement("b");
+        w.textContent = (weight >= 0 ? "+" : "") + weight.toFixed(2);
+        chip.appendChild(w);
+        $("chips").appendChild(chip);
+      }
+      if (!data.explanation.length) $("chips").textContent = "No known words in this text.";
+    } catch (e) {
+      $("label").textContent = "Error";
+      $("label").style.color = "var(--neg)";
+      $("conf").innerHTML = `<span class="err"></span>`;
+      $("conf").firstChild.textContent = e.message;
+      $("chips").innerHTML = "";
+    } finally {
+      $("result").style.display = "block";
+      $("go").disabled = false;
+    }
+  }
+  $("go").addEventListener("click", analyze);
+  document.querySelectorAll("[data-ex]").forEach((b) =>
+    b.addEventListener("click", () => { $("text").value = b.dataset.ex; analyze(); }));
+</script>
+</body>
+</html>
