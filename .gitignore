@@ -1,53 +1,34 @@
 # Python
 __pycache__/
 *.py[cod]
-*$py.class
-*.so
-.Python
-env/
+*.egg-info/
+build/
+dist/
+.venv/
 venv/
-ENV/
-.venv
+env/
 
 # Jupyter
-.ipynb_checkpoints
-*.ipynb_checkpoints
+.ipynb_checkpoints/
 
-# Data
+# Data (download from Kaggle, see README)
 data/
-*.csv
-*.json
-*.pkl
-*.h5
+*:Zone.Identifier
 
-# Models (trop gros pour Git)
-models/*.pkl
-models/*.pt
-models/*.h5
-!models/.gitkeep
+# Models: only the released pipeline is versioned
+models/*
+!models/sentiment_pipeline.joblib
 
-# IDE
+# Tooling
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
 .vscode/
 .idea/
 *.swp
-*.swo
-
-# OS
 .DS_Store
 Thumbs.db
-
-# Logs
 *.log
-logs/
-
-# Environment
 .env
-.env.local
-
-# Coverage
-.coverage
-htmlcov/
-.pytest_cache/
-
-# Docker
-.dockerignore
+.env.*

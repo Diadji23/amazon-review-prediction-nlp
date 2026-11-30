@@ -1,382 +1,199 @@
-# Amazon Review Sentiment Analysis API
+# Amazon Review Sentiment — explainable NLP model + REST API
 
-[![Python 3.9+](https://img.shields.io/badge/python-3.9+-blue.svg)](https://www.python.org/downloads/)
-[![FastAPI](https://img.shields.io/badge/FastAPI-0.100.0-green.svg)](https://fastapi.tiangolo.com/)
-[![Accuracy](https://img.shields.io/badge/accuracy-94.7%25-brightgreen.svg)](.)
+[![CI](https://github.com/Diadji23/amazon-review-prediction-nlp/actions/workflows/ci.yml/badge.svg)](https://github.com/Diadji23/amazon-review-prediction-nlp/actions/workflows/ci.yml)
+![Python](https://img.shields.io/badge/python-3.11%20%7C%203.12-blue)
+![scikit-learn](https://img.shields.io/badge/scikit--learn-1.7-orange)
+![FastAPI](https://img.shields.io/badge/FastAPI-0.120-009688)
+[![License: MIT](https://img.shields.io/badge/license-MIT-lightgrey)](LICENSE)
 
-Production-ready sentiment classification system for Amazon customer reviews with **REST API deployment**.
+Classifies English product reviews as **positive** or **negative**, returns a calibrated
+confidence and **explains which words drove the decision**. Trained on 364k de-duplicated
+Amazon Fine Food reviews, served by a tested FastAPI service, shipped as a Docker image.
 
->  **Project 2025** — Data Science & NLP  
-> 
+<p align="center"><img src="docs/demo.png" alt="Browser demo: a review is classified as negative and the words 'not worth' and 'stale' are highlighted as the main reasons" width="720"></p>
 
----
+## Results
 
-##  Performance
+Held-out test set of **36,384 reviews**, never used for training or model selection.
 
-| Metric | Score |
-|--------|-------|
-| **Accuracy** | **94.71%** |
-| **F1-Score** | **0.9691** |
-| **Precision** | 0.9572 |
-| **Recall** | 0.9812 |
+| | Majority-class baseline | **Selected model** |
+|---|---:|---:|
+| Accuracy | 0.843 | **0.943** |
+| Balanced accuracy | 0.500 | **0.920** |
+| Macro-F1 | 0.457 | **0.897** |
+| ROC-AUC | — | **0.978** |
+| Recall on negative reviews | 0.000 | **0.887** |
+| Precision on negative reviews | — | **0.778** |
 
-**Dataset:** 525,814 Amazon reviews (420k train / 105k test)  
-**Features:** TF-IDF (10,000 features, n-grams 1-2)  
-**Model:** Logistic Regression with L2 regularization
+Model: TF-IDF (word 1–2-grams, 100,000 features) + logistic regression
+(C = 8, balanced class weights). Median latency **1.1 ms** per review on a laptop CPU.
 
----
+<p align="center">
+  <img src="reports/figures/confusion_matrix.png" alt="Confusion matrix on the test set" width="360">
+  <img src="reports/figures/model_comparison.png" alt="Validation macro-F1 of each model family" width="460">
+</p>
 
-##  Quick Start
+> **Why not just report accuracy?** 84% of reviews are positive, so a model that always answers
+> "positive" already reaches 0.84 accuracy while never detecting an unhappy customer. Models are
+> therefore selected on **macro-F1** and the negative-class recall is reported explicitly.
 
-### Installation
+Compared with the first version of this project (same model family, duplicates kept, no class
+weighting), accuracy is similar but now honest, and **unhappy customers are detected far more
+often: negative-class recall rose from 0.76 to 0.89**.
+
+## What the model learned
+
+The model is linear, so every prediction decomposes exactly into per-word contributions,
+with no LIME/SHAP approximation needed. The API returns them with each prediction.
+
+<p align="center"><img src="reports/figures/top_terms.png" alt="Most influential words and bigrams" width="620"></p>
+
+Bigrams are what make the model work on real reviews:
+
+- **negation**: *not worth* and *not recommend* are among the strongest negative signals, while
+  *not too* ("not too sweet") and *not disappointed* are positive;
+- **contrast**: *nice but* is negative even though *nice* alone is positive (see the demo above);
+- *be disappointed* is positive because it almost always appears as "you won't be disappointed".
+
+A unigram model, or a pipeline that removes stopwords such as *not*, cannot learn any of this.
+
+**Error analysis** ([`reports/error_analysis.md`](reports/error_analysis.md)): most of the model's
+*most confident* mistakes are actually **label noise**, with texts that are clearly enthusiastic but rated
+1–2 ★ (or complaints rated 4–5 ★). The genuine failures are mixed reviews ("I love this salt.
+However, I received the wrong grind…") and hedged opinions ("just O.K.", "not that bad").
+
+## Methodology
+
+1. **Exploration**, [`notebooks/01_exploratory_analysis.ipynb`](notebooks/01_exploratory_analysis.ipynb)
+2. **Labelling**: 1–2 ★ → negative, 4–5 ★ → positive; the 42,640 three-star reviews are ambiguous and dropped.
+3. **De-duplication**: the raw dump lists the same review once per product variant, so
+   **31% of rows (161,966) are exact copies**. With a random split, about 40% of the test reviews
+   were already seen in training, which inflated macro-F1 by ~4 points (measured in the
+   notebook, section 6). Each text is kept once.
+4. **Cleaning** ([`preprocessing.py`](src/review_sentiment/preprocessing.py)): strips HTML (24% of
+   reviews contain `<br />`) and URLs, expands `n't` → `not`, and keeps stopwords. The function is
+   embedded in the serialized pipeline, so training and serving cannot drift apart.
+5. **Split**: stratified 80 / 10 / 10 train / validation / test.
+6. **Model selection** on validation macro-F1 over a majority baseline, Complement Naive Bayes,
+   logistic regression and a linear SVM, each with a small regularisation grid
+   ([`reports/model_comparison.csv`](reports/model_comparison.csv)). Logistic regression (C = 8)
+   wins (0.899, vs 0.898 for the SVM and 0.854 for Naive Bayes) and also provides the probabilities
+   and coefficients the API needs for confidence scores and explanations.
+7. **Single final evaluation** on the test set → [`reports/metrics.json`](reports/metrics.json).
+
+## Quick start
 
 ```bash
-# Clone repository
 git clone https://github.com/Diadji23/amazon-review-prediction-nlp.git
 cd amazon-review-prediction-nlp
-
-# Create virtual environment
-python -m venv venv
-source venv/bin/activate  # Windows: venv\Scripts\activate
-
-# Install dependencies
-pip install -r requirements.txt
 ```
 
-### Train the Model
+**Docker** (the trained model is included in the repo, no dataset download needed):
 
 ```bash
-# Run complete training pipeline
-python src/train.py
-
-# Models will be saved to models/
+docker compose up --build
+# open http://localhost:8000 for the demo, http://localhost:8000/docs for the API
 ```
 
-### Launch API
+**Local Python (3.11+)**
 
 ```bash
-# Start server
-uvicorn api:app --reload --host 0.0.0.0 --port 8000
-
-# API available at:
-# http://localhost:8000
-# Interactive docs: http://localhost:8000/docs
+python -m venv .venv && source .venv/bin/activate
+make install        # pip install -r requirements-dev.txt && pip install -e .
+make serve          # uvicorn review_sentiment.api:app --reload
+make test           # 42 tests, ~98% coverage
 ```
 
-### Quick Test
+**Retrain from scratch**: download `Reviews.csv` from
+[Kaggle](https://www.kaggle.com/datasets/snap/amazon-fine-food-reviews) into `data/`, then:
 
-**Python:**
-```python
-import requests
-
-response = requests.post(
-    "http://localhost:8000/predict",
-    json={"text": "This product is absolutely amazing!"}
-)
-
-print(response.json())
-# Output: {'text': '...', 'sentiment': 'positive', 'confidence': 0.96}
-```
-
-**cURL:**
 ```bash
-curl -X POST "http://localhost:8000/predict" \
-     -H "Content-Type: application/json" \
-     -d '{"text": "Great product, highly recommend!"}'
+make train          # ~6 min on 8 CPU cores; regenerates models/ and reports/
 ```
 
----
+## API
 
-##  Project Architecture
+| Method | Endpoint | Description |
+|---|---|---|
+| `POST` | `/predict` | One review → sentiment, confidence, explanation |
+| `POST` | `/predict/batch` | Up to 100 reviews in one vectorised call |
+| `GET` | `/model` | Model card: parameters, dataset sizes, test metrics |
+| `GET` | `/health` | Readiness probe (503 until the model is loaded) |
+| `GET` | `/` · `/docs` | Browser demo · interactive OpenAPI docs |
 
-```
-amazon-review-prediction-nlp/
-│
-├── api.py                      # FastAPI REST API
-├── Dockerfile                  # Docker configuration
-├── requirements.txt            # Python dependencies
-│
-├── src/                        # Source code
-│   ├── preprocessing.py        # Text cleaning (lowercase, punctuation, etc.)
-│   ├── features.py             # TF-IDF vectorization
-│   ├── models.py               # Logistic Regression classifier
-│   ├── train.py                # Training pipeline
-│   └── utils.py                # Utility functions
-│
-├── models/                     # Saved models (.pkl)
-│   ├── sentiment_model.pkl
-│   └── tfidf_vectorizer.pkl
-│
-├── notebooks/                  # Jupyter experiments
-│   └── (exploratory notebooks)
-│
-├── tests/                      # Unit tests
-│   ├── test_api.py
-│   └── test_preprocessing.py
-│
-└── results/                    # Results & visualizations
-    └── screenshots/
+```bash
+curl -s -X POST localhost:8000/predict -H 'Content-Type: application/json' \
+     -d '{"text": "The coffee tasted stale. Not worth the price."}'
 ```
 
----
-
-##  Technical Approach
-
-### 1. Preprocessing
-
-- **Cleaning:** Lowercase, URL/email/punctuation removal
-- **Normalization:** Whitespace, special characters
-- **Preservation:** Negations (crucial for sentiment)
-
-```python
-Input:  "This is AMAZING!!! http://example.com"
-Output: "this is amazing"
-```
-
-### 2. Feature Engineering
-
-**TF-IDF Vectorization:**
-- Max features: 10,000
-- N-grams: (1, 2) — unigrams + bigrams
-- Min/max doc frequency: 5 / 0.8
-- Output: Sparse matrix (525k × 10k)
-
-### 3. Model
-
-**Logistic Regression:**
-- Solver: lbfgs
-- Max iterations: 1000
-- L2 regularization
-- Training time: ~2 minutes
-- Inference time: ~20ms per prediction
-
-**Why Logistic Regression?**
--  Fast to train and predict
--  Interpretable (coefficients = word importance)
--  Excellent performance on text classification
--  Easy to deploy in production
-
----
-
-##  API Endpoints
-
-### `POST /predict`
-Predict sentiment for a single review.
-
-**Request:**
-```json
-{"text": "Amazing product!"}
-```
-
-**Response:**
 ```json
 {
-  "text": "Amazing product!",
-  "sentiment": "positive",
-  "confidence": 0.96
-}
-```
-
-### `POST /predict/batch`
-Predict multiple reviews at once (max 100).
-
-**Request:**
-```json
-{
-  "reviews": ["Great!", "Terrible...", "It's okay"]
-}
-```
-
-**Response:**
-```json
-{
-  "predictions": [
-    {"text": "Great!", "sentiment": "positive", "confidence": 0.94},
-    {"text": "Terrible...", "sentiment": "negative", "confidence": 0.89},
-    {"text": "It's okay", "sentiment": "positive", "confidence": 0.62}
+  "sentiment": "negative",
+  "confidence": 1.0,
+  "probability_positive": 0.0,
+  "explanation": [
+    {
+      "term": "not worth",
+      "weight": -5.8643
+    },
+    {
+      "term": "stale",
+      "weight": -3.1352
+    },
+    {
+      "term": "not",
+      "weight": -1.2701
+    },
+    {
+      "term": "tasted",
+      "weight": -0.7246
+    },
+    {
+      "term": "worth",
+      "weight": 0.704
+    },
+    {
+      "term": "worth the",
+      "weight": 0.4106
+    }
   ]
 }
 ```
 
-### `GET /health`
-Check API status.
+Inputs are validated (1–5,000 characters, non-blank, ≤ 100 reviews per batch) and invalid
+requests get a `422`.
 
-**Response:**
-```json
-{"status": "healthy", "model_loaded": true}
-```
-
-### `GET /stats`
-Model statistics and metrics.
-
-**Response:**
-```json
-{
-  "model_type": "Logistic Regression",
-  "accuracy": 0.9471,
-  "f1_score": 0.9691,
-  "precision": 0.9572,
-  "recall": 0.9812,
-  "training_samples": 420651,
-  "test_samples": 105163
-}
-```
-
-### `GET /docs`
-Interactive Swagger documentation.
-
----
-
-##  Docker Deployment
-
-```bash
-# Build image
-docker build -t sentiment-api .
-
-# Run container
-docker run -d -p 8000:8000 sentiment-api
-
-# With Docker Compose
-docker-compose up -d
-```
-
-**Access API:**
-- Local: http://localhost:8000
-- Docs: http://localhost:8000/docs
-
----
-
-##  Detailed Results
-
-### Performance by Class
-
-| Class | Precision | Recall | F1-Score | Support |
-|-------|-----------|--------|----------|---------|
-| Negative (0) | 0.88 | 0.76 | 0.82 | 16,407 |
-| Positive (1) | 0.96 | 0.98 | 0.97 | 88,756 |
-
-### Confusion Matrix
+## Project structure
 
 ```
-Predicted →      Negative   Positive
-True Negative     12,511     3,896
-True Positive      1,666    87,090
+├── src/review_sentiment/
+│   ├── preprocessing.py   # text cleaning (shared by training and serving)
+│   ├── data.py            # labelling, de-duplication, stratified splits
+│   ├── modeling.py        # TF-IDF pipeline, candidate models, explanations
+│   ├── evaluation.py      # metrics, figures, error analysis
+│   ├── train.py           # CLI: python -m review_sentiment.train
+│   ├── api.py             # FastAPI service
+│   └── static/index.html  # browser demo
+├── tests/                 # unit + API + end-to-end training tests (synthetic data)
+├── notebooks/             # exploratory analysis
+├── reports/               # metrics.json, model comparison, figures, error analysis
+├── models/                # sentiment_pipeline.joblib (released model)
+├── Dockerfile, docker-compose.yml
+└── .github/workflows/ci.yml   # lint, tests on 3.11/3.12, Docker build + smoke test
 ```
 
-### Key Insights
+## Limitations and next steps
 
- **Strengths:**
-- Excellent precision on positive reviews (96%)
-- Low false positive rate (3.7%)
-- Fast inference time (<20ms)
-- Robust to varying text lengths
+- **Domain**: food products only, 1999–2012. Expect lower accuracy on other categories or recent slang.
+- **Bag of n-grams**: no long-range context, so sarcasm and "good but…" reviews remain the main error source.
+  A fine-tuned transformer (e.g. DistilBERT) would likely gain a few macro-F1 points at a much
+  higher serving cost. That trade-off is the natural next experiment.
+- **Binary only**: 3-star reviews are excluded; a third *neutral* class or star-rating regression is a possible extension.
+- **No drift monitoring**: in production the score distribution would be tracked over time.
 
- **Limitations:**
-- Imbalanced dataset (84% positive)
-- Lower performance on negative reviews (recall 76%)
-- Struggles with sarcasm and irony
-- Mixed reviews tend to be classified as positive
+## Author
 
-### Error Analysis
+**Papa Diadji Boye**, engineering student at ENSIIE (Data Science & NLP).
+[GitHub](https://github.com/Diadji23)
 
-**False Negatives (predicted positive, actually negative):**
-- "This product is great... if you want to waste your money!" → Sarcasm
-- "Not bad, but overpriced for what it is" → Nuanced opinion
-
-**False Positives (predicted negative, actually positive):**
-- "This is not terrible at all!" → Double negation
-- "Could be worse, actually works well" → Complex phrasing
-
----
-
-##  Testing
-
-```bash
-# Install test dependencies
-pip install pytest pytest-cov httpx
-
-# Run all tests
-pytest tests/ -v
-
-# With coverage report
-pytest tests/ --cov=src --cov=api --cov-report=html
-
-# Run specific test
-pytest tests/test_api.py::test_predict_positive -v
-```
-
-**Current coverage:** 85% (preprocessing + models + API endpoints)
-
----
-
-##  Tech Stack
-
-**Machine Learning:**  
-Python 3.9 • scikit-learn 1.3.0 • pandas • numpy • joblib
-
-**API & Deployment:**  
-FastAPI 0.100.0 • Uvicorn • Pydantic • Docker
-
-**NLP Tools:**  
-TF-IDF Vectorization • Text preprocessing • Regex
-
-**Testing & QA:**  
-pytest • pytest-cov • httpx
-
----
-
-##  Future Improvements
-
-### Short-term
-- [ ] Complete unit tests (>90% coverage)
-- [ ] CI/CD pipeline with GitHub Actions
-- [ ] Performance benchmarking
-- [ ] Error logging system
-
-### Medium-term
-- [ ] Compare LSTM/BERT architectures
-- [ ] Multilingual support (French, Spanish)
-- [ ] Aspect-based sentiment (price, quality, delivery)
-- [ ] Monitoring with Prometheus/Grafana
-
-### Long-term
-- [ ] A/B testing framework
-- [ ] Model explainability (LIME/SHAP)
-- [ ] Active learning pipeline
-- [ ] Real-time drift detection
-
----
-
-##  Dataset
-
-**Source:** Amazon Customer Reviews Dataset (public)
-
-**Characteristics:**
-- 525,814 customer reviews
-- Various products (electronics, books, clothing, etc.)
-- English language
-- Binary labels: 0 (negative) / 1 (positive)
-- Time period: 2010-2018
-
-**Preprocessing:**
-- HTML/markdown cleaning
-- Filtering short reviews (<10 words)
-- Deduplication
-- Partial class balancing
-
----
-
-##  Author
-
-**Papa Diadji BOYE**  
-Engineering Student — ENSIIE (Class of 2026)  
-Specialization: Data Science, NLP, Computer Vision
-
-
-##  License
-
-MIT License — See [LICENSE](LICENSE) for details.
-
----
-
-
+Licensed under the [MIT License](LICENSE).
